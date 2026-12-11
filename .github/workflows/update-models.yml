@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: update-models
@@ -28,14 +29,24 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}   # optional: add it in repo secrets for a higher Hugging Face rate limit
         run: python scripts/update_models.py --commit-message "$RUNNER_TEMP/commit-message.txt"
 
-      - name: Commit if changed
+      - name: Open a pull request if changed
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$(git status --porcelain -- data/models.json data/models-status.json)" ]; then
             echo "No changes, nothing to commit."
             exit 0
           fi
+          if [ -n "$(gh pr list --state open --search 'Update model list: in:title' --json number --jq '.[0].number')" ]; then
+            echo "An update pull request is already open; leaving this run's changes for the next one."
+            exit 0
+          fi
+          branch="update-model-list-${GITHUB_RUN_ID}"
+          title=$(head -n 1 "$RUNNER_TEMP/commit-message.txt")
           git config user.name "51bodila"
           git config user.email "360441996+51bodila@users.noreply.github.com"
+          git checkout -b "$branch"
           git add data/models.json data/models-status.json
           git commit -F "$RUNNER_TEMP/commit-message.txt"
-          git push
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/commit-message.txt"
